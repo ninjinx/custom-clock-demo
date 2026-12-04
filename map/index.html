@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>アワイの地図 (3D・ラフ)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #f9eedb; font: 14px/1.5 system-ui, sans-serif; color: #3a3226; overflow: hidden; }
+  #view { position: fixed; inset: 0; touch-action: none; }
+  #view canvas { display: block; }
+  #ui { position: fixed; top: 8px; left: 8px; max-width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto;
+        background: rgba(253, 248, 236, .92); border-radius: 8px; padding: 8px 12px; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+  #ui h1 { font-size: 16px; margin: 0 0 4px; }
+  #ui p { margin: 4px 0; font-size: 12px; }
+  #ui label { display: block; }
+  #ui input[type=range] { width: 100%; }
+  #ui details { font-size: 12px; margin-top: 6px; }
+  #out { font-variant-numeric: tabular-nums; font-size: 12px; }
+  .lbl { font-size: 12px; background: rgba(253,248,236,.85); padding: 0 4px; border-radius: 4px; white-space: nowrap; pointer-events: none; }
+  .lbl.kari { color: #8a5a2a; border: 1px dashed #8a5a2a; }
+  #frame { position: fixed; pointer-events: none; border: 2px solid #3a3226; display: none; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="frame"></div>
+<div id="ui">
+  <h1>アワイの地図 (3D・ラフ)</h1>
+  <p>ドラッグで回す、ホイールや二本指で寄る。上が北。昼の旅は始まりの大地から灯台の孤島へ、赤い線の上を進みます。</p>
+  <label>旅の進み <span id="uval">0.00</span><input id="u" type="range" min="0" max="200" value="0"></label>
+  <label><input id="jv" type="checkbox"> 旅のカメラから見る (横の画角 90°)</label>
+  <div id="out"></div>
+  <details open><summary>窓の向きと画角 (横 90°)</summary><div id="sites"></div></details>
+  <details><summary>この地図について</summary>
+    <p>1 マス 25 m。座標と高さは、旅を描く台本と同じ値から作っています。点線の枠の名前は「仮」(位置や高さがまだ決まっていない物) です。</p>
+    <p>灯台は方位 84.4°・900 m、塔 90 m。灯台の島・草原の岬・川・道は台本の地図です。灰の点線は、世界設定の目安の岬 (付け根 [76,66]〜[92,52]、先端 [102,60])。</p>
+    <p>大柱 (結晶の塔) は灯台の北の海 [160,24]。地点の一覧の座標 [160,74] は直す前で、世界設定の「灯台の孤島の北」を採りました。</p>
+    <p>風車の浮島と星見の雲上は、世界設定の向きの言葉と窓の向きから仮に置きました (一覧の座標は直す前)。北東の山は位置も高さも仮。大柱の上の端は未定 (3 km で切っています)。</p>
+    <p>3D 表示: three.js (MIT License)。</p>
+  </details>
+</div>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
+
+const D = {"F": 63.0, "hor": 74, "eye": 12.0, "path": [[0.0, 0.0, 102.0], [0.17, 0.03, 101.925], [0.7, 0.14, 101.706], [1.57, 0.31, 101.354], [2.79, 0.55, 100.879], [4.36, 0.85, 100.292], [6.28, 1.23, 99.601], [8.55, 1.67, 98.819], [11.16, 2.18, 97.955], [14.13, 2.76, 97.018], [17.44, 3.41, 96.021], [21.11, 4.13, 94.971], [25.12, 4.91, 93.873], [29.31, 5.74, 92.73], [33.49, 6.57, 91.549], [37.67, 7.42, 90.339], [41.85, 8.29, 89.107], [46.02, 9.17, 87.865], [50.19, 10.08, 86.623], [54.36, 11.0, 85.397], [58.52, 11.95, 84.202], [62.67, 12.92, 83.054], [66.83, 13.91, 81.972], [70.98, 14.92, 80.976], [75.13, 15.94, 80.085], [79.27, 16.96, 79.319], [83.42, 17.99, 78.697], [87.56, 19.02, 78.237], [91.71, 20.03, 77.955], [95.86, 21.03, 77.864], [100.02, 22.0, 77.976], [104.18, 22.94, 78.215], [108.35, 23.85, 78.503], [112.53, 24.71, 78.835], [116.72, 25.51, 79.208], [120.92, 26.26, 79.616], [125.13, 26.95, 80.052], [129.36, 27.57, 80.509], [133.6, 28.13, 80.978], [137.85, 28.61, 81.449], [142.11, 29.03, 81.913], [146.39, 29.38, 82.359], [150.68, 29.66, 82.778], [154.99, 29.89, 83.161], [159.3, 30.06, 83.497], [163.62, 30.18, 83.778], [167.95, 30.27, 83.997], [172.29, 30.33, 84.148], [176.63, 30.37, 84.223], [180.97, 30.41, 84.219], [185.3, 30.45, 84.131], [189.64, 30.51, 83.959], [193.97, 30.61, 83.7], [198.29, 30.75, 83.355], [202.59, 30.95, 82.926], [206.89, 31.22, 82.416], [211.17, 31.57, 81.831], [215.43, 32.01, 81.178], [219.67, 32.55, 80.466], [223.89, 33.2, 79.705], [228.08, 33.96, 78.907], [232.26, 34.85, 78.086], [236.41, 35.85, 77.256], [240.54, 36.98, 76.431], [244.64, 38.22, 75.626], [248.72, 39.58, 74.855], [252.78, 41.06, 74.131], [256.82, 42.64, 73.466], [260.83, 44.31, 72.871], [264.84, 46.07, 72.353], [268.83, 47.9, 71.921], [272.8, 49.79, 71.579], [276.77, 51.73, 71.333], [280.73, 53.7, 71.185], [284.69, 55.69, 71.136], [288.65, 57.67, 71.189], [292.61, 59.64, 71.341], [296.58, 61.58, 71.591], [300.56, 63.47, 71.936], [304.54, 65.3, 72.372], [308.55, 67.06, 72.893], [312.57, 68.73, 73.492], [316.61, 70.3, 74.159], [320.67, 71.77, 74.885], [324.75, 73.13, 75.658], [328.85, 74.37, 76.464], [332.98, 75.49, 77.289], [337.13, 76.49, 78.119], [341.31, 77.37, 78.94], [345.5, 78.13, 79.736], [349.72, 78.77, 80.496], [353.97, 79.31, 81.206], [358.23, 79.75, 81.856], [362.51, 80.09, 82.438], [366.8, 80.36, 82.945], [371.11, 80.56, 83.37], [375.43, 80.69, 83.712], [379.76, 80.79, 83.967], [384.09, 80.85, 84.136], [388.43, 80.89, 84.22], [392.77, 80.93, 84.221], [397.11, 80.97, 84.143], [401.44, 81.03, 83.99], [405.77, 81.12, 83.768], [410.1, 81.25, 83.484], [414.41, 81.42, 83.146], [418.71, 81.65, 82.762], [423.0, 81.93, 82.342], [427.28, 82.28, 81.894], [431.54, 82.7, 81.43], [435.8, 83.19, 80.959], [440.03, 83.75, 80.49], [444.26, 84.37, 80.034], [448.47, 85.06, 79.599], [452.67, 85.82, 79.192], [456.86, 86.62, 78.821], [461.04, 87.48, 78.49], [465.21, 88.39, 78.205], [469.37, 89.33, 77.967], [473.52, 90.31, 77.778], [477.68, 91.31, 77.64], [481.82, 92.32, 77.549], [485.97, 93.35, 77.506], [490.12, 94.38, 77.505], [494.26, 95.4, 77.543], [498.41, 96.42, 77.616], [502.56, 97.42, 77.716], [506.71, 98.41, 77.84], [510.87, 99.38, 77.978], [515.03, 100.33, 77.968], [519.2, 101.26, 77.667], [523.37, 102.16, 77.102], [527.54, 103.04, 76.3], [531.72, 103.91, 75.293], [535.9, 104.76, 74.112], [540.08, 105.59, 72.793], [544.27, 106.42, 71.372], [548.46, 107.24, 69.889], [552.64, 108.06, 68.387], [556.83, 108.87, 66.913], [561.02, 109.69, 65.5], [565.2, 110.51, 64.178], [569.39, 111.33, 62.979], [573.58, 112.15, 61.93], [577.76, 112.97, 61.059], [581.95, 113.79, 60.392], [586.14, 114.6, 59.953], [590.32, 115.42, 59.766], [594.51, 116.24, 59.852], [598.7, 117.06, 60.084], [602.88, 117.88, 60.323], [607.07, 118.7, 60.568], [611.26, 119.52, 60.82], [615.44, 120.33, 61.079], [619.63, 121.15, 61.346], [623.82, 121.97, 61.621], [628.0, 122.79, 61.904], [632.19, 123.61, 62.196], [636.38, 124.43, 62.496], [640.56, 125.25, 62.807], [644.75, 126.07, 63.126], [648.94, 126.88, 63.457], [653.12, 127.7, 63.798], [657.31, 128.52, 64.15], [661.5, 129.34, 64.514], [665.68, 130.16, 64.89], [669.87, 130.98, 65.28], [674.06, 131.8, 65.683], [678.24, 132.61, 66.101], [682.43, 133.43, 66.533], [686.62, 134.25, 66.981], [690.8, 135.07, 67.446], [694.99, 135.89, 67.929], [699.18, 136.71, 68.43], [703.36, 137.53, 68.951], [707.55, 138.34, 69.492], [711.74, 139.16, 70.055], [715.92, 139.98, 70.641], [720.11, 140.8, 71.251], [724.3, 141.62, 71.886], [728.48, 142.44, 72.549], [732.67, 143.26, 73.34], [736.86, 144.07, 74.327], [741.04, 144.89, 75.462], [745.23, 145.71, 76.7], [749.42, 146.53, 77.996], [753.6, 147.35, 79.309], [757.79, 148.17, 80.603], [761.98, 148.99, 81.775], [765.99, 149.77, 82.366], [769.65, 150.49, 82.968], [772.97, 151.13, 83.571], [775.93, 151.71, 84.162], [778.55, 152.23, 84.728], [780.82, 152.67, 85.258], [782.74, 153.05, 85.74], [784.31, 153.35, 86.161], [785.53, 153.59, 86.51], [786.4, 153.76, 86.774], [786.92, 153.86, 86.942], [787.1, 153.9, 87.0]], "ground": {"png": "data:image/png;base64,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", "x0": -600.0, "y0": -800.0, "w": 4400.0, "h": 3000.0, "shore": 20.0}, "lh": {"at": [895.7, 87.8], "h": 90.0, "z": 8.75, "isleA": 70.0, "isleB": 24.0, "isleBear": 211.32}, "pillar": [[2500.0, 1150.0, 110.0, 3000.0], [2350.0, 1110.0, 45.0, 650.0], [2640.0, 1210.0, 55.0, 900.0]], "mount": {"at": [1799.5, 872.8], "r": 400.0}, "minato": [3150.0, 300.0], "house": [17.2, -20.0], "line": [23.9, -17.4], "cape_canon": [[400.0, 100.0], [800.0, 450.0], [900.0, 412.5], [1000.0, 337.5], [1050.0, 250.0], [950.0, 200.0], [750.0, 162.5], [550.0, 100.0]], "sites": [["始まりの大地", [0.0, 0.0], 3.0, "目の高さ 3 m (台本)", 102.0], ["灯台の孤島", [787.1, 153.9], 6.0, "目の高さ 6 m (台本の着いた所)", 87.0], ["雨灯りの港街", [3150.0, 300.0], 5.0, "高さ未定 (仮 5 m)", 180.0], ["水底回廊", [2900.0, -550.0], -20.0, "深さ未定 (仮 −20 m)", 305.0], ["結晶の塔", [2539.4, 1047.3], 300.0, "塔の中ほど・高さ未定 (仮 300 m)", 159.0], ["風車の浮島 (位置は仮)", [2152.7, -819.6], 400.0, "雲海の波間・高さ未定 (仮 400 m)", 288.0], ["星見の雲上 (位置は仮)", [1796.1, -915.2], 800.0, "雲海の上・高さ未定 (仮 800 m)", 297.0]]};
+const V = (x, y, z = 0) => new THREE.Vector3(x, z, -y);          // 地図 (東 x・北 y・高さ z) -> three
+const unit = deg => [Math.sin(deg * Math.PI / 180), Math.cos(deg * Math.PI / 180)];
+
+const view = document.getElementById("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+view.appendChild(renderer.domElement);
+const labels = new CSS2DRenderer();
+labels.domElement.style.cssText = "position:fixed;inset:0;pointer-events:none";
+document.body.insertBefore(labels.domElement, document.getElementById("ui"));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color("#f9eedb");
+scene.add(new THREE.HemisphereLight("#ffffff", "#bcb071", 1.0));
+const sun = new THREE.DirectionalLight("#ffffff", 1.2);
+sun.position.copy(V(-550, 830, 900));
+scene.add(sun);
+const mat = c => new THREE.MeshLambertMaterial({ color: c });
+function put(mesh, x, y, z = 0) { mesh.position.copy(V(x, y, z)); scene.add(mesh); return mesh; }
+function label(text, x, y, z, kari = false) {
+  const el = document.createElement("div");
+  el.className = "lbl" + (kari ? " kari" : "");
+  el.textContent = text;
+  const o = new CSS2DObject(el);
+  o.position.copy(V(x, y, z));
+  scene.add(o);
+  return o;
+}
+function line(pts, color, dashed = false) {
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  const m = dashed ? new THREE.LineDashedMaterial({ color, dashSize: 20, gapSize: 15 }) : new THREE.LineBasicMaterial({ color });
+  const l = new THREE.Line(geo, m);
+  if (dashed) l.computeLineDistances();
+  scene.add(l);
+  return l;
+}
+
+// 地面: 台本の地図の区分 (陸・草原の岬・川・海・島) を 8 m のます目の絵で
+const G = D.ground;
+const tex = new THREE.TextureLoader().load(G.png, () => draw());
+tex.magFilter = THREE.NearestFilter;
+tex.colorSpace = THREE.SRGBColorSpace;
+put(new THREE.Mesh(new THREE.PlaneGeometry(G.w, G.h).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: tex })), G.x0 + G.w / 2, G.y0 + G.h / 2);
+put(new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#dbe6dc" })), 0, 0, -3);          // 外の海
+put(new THREE.Mesh(new THREE.PlaneGeometry(20000, 40000).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: "#bcb071" })), G.shore - 10000, 0, -2);  // 西の陸
+line(D.cape_canon.concat([D.cape_canon[0]]).map(p => V(p[0], p[1], 1)), "#777777", true);
+
+// 灯台と島
+const lh = D.lh;
+const isle = put(new THREE.Mesh(new THREE.CylinderGeometry(1, 1, lh.z, 48), mat("#e6d3ad")), lh.at[0], lh.at[1], lh.z / 2);
+isle.scale.set(lh.isleA, 1, lh.isleB);
+isle.rotation.y = -(lh.isleBear - 90) * Math.PI / 180;
+put(new THREE.Mesh(new THREE.CylinderGeometry(4, 7, lh.h, 16), mat("#fdf8ec")), lh.at[0], lh.at[1], lh.z + lh.h / 2);
+label(`灯台 (塔 ${lh.h} m)`, lh.at[0], lh.at[1], lh.z + lh.h + 15);
+// 大柱 (六角柱の結晶)
+D.pillar.forEach(([x, y, r, top], i) => put(new THREE.Mesh(new THREE.CylinderGeometry(r, r, top, 6, 1, false, Math.PI / 6), mat(i ? "#a7c2be" : "#dbe6dc")), x, y, top / 2));
+label("大柱 (上の端は未定)", D.pillar[0][0], D.pillar[0][1], 1200);
+// 北東の山 (位置と高さは仮)
+put(new THREE.Mesh(new THREE.ConeGeometry(D.mount.r, 300, 24), mat("#8f7759")), D.mount.at[0], D.mount.at[1], 150);
+label("北東の山 (位置・高さは仮)", D.mount.at[0], D.mount.at[1], 330, true);
+// 港街 (ラフ: 家の箱)
+for (let i = 0; i < 9; i++) put(new THREE.Mesh(new THREE.BoxGeometry(25, 8 + (i * 7) % 15, 25), mat("#b5503c")), D.minato[0] + (i % 3 - 1) * 40, D.minato[1] + (Math.floor(i / 3) - 1) * 40, 6);
+label("港街", D.minato[0], D.minato[1], 60);
+// 家・物干し (高さは絵から: 家 約 6 m、物干しの柱 2 m)
+put(new THREE.Mesh(new THREE.BoxGeometry(8, 6, 6), mat("#a4794a")), D.house[0], D.house[1], 3);
+for (const dy of [-1.5, 1.5]) put(new THREE.Mesh(new THREE.BoxGeometry(.2, 2, .2), mat("#5b4733")), D.line[0], D.line[1] + dy, 1);
+label("家・物干し", D.house[0], D.house[1], 12);
+
+// 旅の道
+const P = D.path, N = P.length - 1;
+line(P.map(p => V(p[0], p[1], D.eye)), "#d21e1e");
+line(P.map(p => V(p[0], p[1], 0.6)), "#d21e1e", true);
+
+// 地点の窓 (向きと横 90°)
+const sitesBox = document.getElementById("sites");
+D.sites.forEach(([name, [x, y], z, note, h], i) => {
+  const kari = name.includes("仮");
+  const grp = new THREE.Group();
+  const o = V(x, y, z), R = 1500;
+  const ray = a => { const [s, c] = unit(a); return V(x + R * s, y + R * c, z); };
+  const geo = new THREE.BufferGeometry().setFromPoints([ray(h - 45), o, ray(h + 45), o, ray(h)]);
+  grp.add(new THREE.Line(geo, new THREE.LineBasicMaterial({ color: "#2a6fb0" })));
+  const fan = new THREE.BufferGeometry().setFromPoints([o, ray(h - 45), ray(h + 45)]);
+  grp.add(new THREE.Mesh(fan, new THREE.MeshBasicMaterial({ color: "#2a6fb0", transparent: true, opacity: .12, side: THREE.DoubleSide })));
+  scene.add(grp);
+  const stem = line([V(x, y, Math.min(z, 0)), V(x, y, Math.max(z, 0) + 40)], "#2a6fb0");
+  const lb = label(`${name} ${h}°`, x, y, Math.max(z, 0) + 50, kari || i >= 2);
+  lb.element.title = note;
+  const on = i < 2;
+  grp.visible = on;
+  const row = document.createElement("label");
+  row.innerHTML = `<input type="checkbox" ${on ? "checked" : ""}> ${name} ${h}° <small>(${note})</small>`;
+  row.firstChild.onchange = e => { grp.visible = e.target.checked; draw(); };
+  sitesBox.appendChild(row);
+  for (const o of [grp, stem]) o.traverse(c => c.layers.set(1));          // 窓の扇は見回す時だけ
+});
+
+// 旅のカメラ: 台本と同じ投影 (x = 100 + F・右/前、y = 地平線の行 + F・(目 − 高さ)/前) の窓 x 37〜163 だけを映す
+const F = D.F, HOR = D.hor;
+const jc = new THREE.PerspectiveCamera();
+const n = 1, f = 20000;
+jc.projectionMatrix.makePerspective(-n * 63 / F, n * 63 / F, n * HOR / F, -n * (120 - HOR) / F, n, f);
+jc.projectionMatrixInverse.copy(jc.projectionMatrix).invert();
+jc.rotation.order = "YXZ";
+const marker = new THREE.Group();
+marker.add(new THREE.Mesh(new THREE.SphereGeometry(6), mat("#d21e1e")));
+const fr = [[-63, 0], [63, 0]].map(([dx]) => new THREE.Vector3(dx / F * 300, 0, -300));
+marker.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([fr[0], new THREE.Vector3(), fr[1]]), new THREE.LineBasicMaterial({ color: "#d21e1e" })));
+scene.add(marker);
+
+function journey(u) {
+  const k = u * N, i = Math.min(Math.floor(k), N - 1), t = k - i;
+  const [x0, y0, h0] = P[i], [x1, y1, h1] = P[i + 1];
+  return { x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t, h: h0 + (h1 - h0) * t };
+}
+function screenX(target, u) {          // 台本の 200x120 の絵の x (三次元の投影から)
+  setJourney(u);
+  jc.updateMatrixWorld();
+  const p = V(target[0], target[1], target[2] || 0).project(jc);
+  return 37 + (p.x + 1) / 2 * 126;
+}
+function setJourney(u) {
+  const c = journey(u);
+  jc.position.copy(V(c.x, c.y, D.eye));
+  jc.rotation.set(0, -c.h * Math.PI / 180, 0);
+  marker.position.copy(jc.position);
+  marker.rotation.copy(jc.rotation);
+  return c;
+}
+
+// 見回すカメラ
+const mc = new THREE.PerspectiveCamera(45, 1, 5, 60000);
+mc.layers.enable(1);
+mc.position.copy(V(-700, -1500, 1300));
+const ctl = new OrbitControls(mc, renderer.domElement);
+ctl.target.copy(V(900, 300, 0));
+ctl.maxPolarAngle = Math.PI / 2 - .02;
+ctl.minDistance = 30;
+ctl.maxDistance = 15000;
+ctl.update();
+ctl.addEventListener("change", () => draw());
+
+const uI = document.getElementById("u"), jv = document.getElementById("jv"), out = document.getElementById("out"), frame = document.getElementById("frame");
+let W = 0, H = 0;
+function resize() {
+  W = innerWidth; H = innerHeight;
+  mc.aspect = W / H; mc.updateProjectionMatrix();
+  draw();
+}
+function draw() {
+  const u = uI.value / 200;
+  document.getElementById("uval").textContent = u.toFixed(2);
+  const c = setJourney(u);
+  const lx = screenX([...lh.at, lh.z], u), px = screenX(D.pillar[0], u);
+  out.textContent = `カメラ: 東 ${c.x.toFixed(0)} m・北 ${c.y.toFixed(0)} m・高さ ${D.eye} m・向き ${c.h.toFixed(1)}°。絵の x: 灯台 ${lx.toFixed(1)}、大柱 ${px.toFixed(1)}`;
+  const jmode = jv.checked;
+  marker.visible = !jmode;
+  ctl.enabled = !jmode;
+  if (jmode) {                         // 126:120 の窓を画面に収める
+    const s = Math.min(W / 126, H / 120), w = Math.round(126 * s), h = Math.round(120 * s);
+    renderer.setSize(W, H);
+    renderer.setScissorTest(false);
+    renderer.setClearColor("#3a3226");
+    renderer.clear();
+    renderer.setViewport((W - w) / 2, (H - h) / 2, w, h);
+    renderer.setScissor((W - w) / 2, (H - h) / 2, w, h);
+    renderer.setScissorTest(true);
+    Object.assign(frame.style, { display: "block", left: (W - w) / 2 - 2 + "px", top: (H - h) / 2 - 2 + "px", width: w + "px", height: h + "px" });
+    renderer.render(scene, jc);
+    labels.setSize(W, H);
+    labels.domElement.style.display = "none";
+  } else {
+    renderer.setScissorTest(false);
+    renderer.setSize(W, H);
+    renderer.setViewport(0, 0, W, H);
+    frame.style.display = "none";
+    renderer.render(scene, mc);
+    labels.domElement.style.display = "";
+    labels.setSize(W, H);
+    labels.render(scene, mc);
+  }
+}
+uI.oninput = jv.onchange = () => draw();
+addEventListener("resize", resize);
+if (innerWidth < 600) document.querySelector("#ui details").open = false;   // スマホでは畳む
+window.__mv = { screenX, D, mc };
+resize();
+</script>
+</body>
+</html>
